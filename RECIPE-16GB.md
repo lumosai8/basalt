@@ -113,7 +113,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/basalt-glimmer
 Environment=PATH=%h/basalt-glimmer/.venv/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128
+ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=180
@@ -282,6 +282,13 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
 - **Windows:** the mapped-RAM patch was verified on Windows by the gist author;
   the full stack here was verified on Linux. Multi-GPU/split loads keep the
   VRAM copies (mapped tables are single-card only).
+- **Multiple OpenCode windows:** the GPU pool stays one slot (windows queue, VRAM
+  unchanged), but `--conversation-cache-mib 16384 --conversation-cache-slots 8
+  --conversation-cache-min-tokens 8192` parks inactive windows' KV page-locked in RAM
+  (~0.85–1.0 GiB per full 200k window) and restores it on switch. Verified: 60k and
+  84k-token windows restored pp-cached in 0.6–0.7 s instead of 19–29 s cold prefills.
+  (Default `--conversation-cache-mib 0` parks only one displaced conversation in RAM;
+  a third window evicts it back to cold.)
 - **Tela service:** the CLI workflow above needs no running `tela serve`;
   if you run the service, park its cache with `POST http://127.0.0.1:8765/free`
   before a CLI render beside Glimmer.
