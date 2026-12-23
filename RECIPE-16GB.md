@@ -12,6 +12,7 @@ Branch `release/coexist-16gb` (base `b2ffc61c`), 4 commits:
 | Commit | Change | Upstream source |
 |---|---|---|
 | `9723371d0` | Token embedding (721 MiB) + DFlash selector tables (197 MiB) in **mapped pinned host RAM** on single-card loads (gather-only tables; VRAM fallback if allocation fails) | Adapted from https://gist.github.com/sebastienbaudry/07524e6506c03ae6483e6653f20c74c4 — ideas from upstream PRs #3654 / #3521 |
+| `eb51c44df`, reverted | RoPE tables in mapped RAM — measured and reverted: the tables total **<1 MiB** at 200k (one angle per position + one freq per dim, multiplied in-kernel) and mapping cost **−22% decode** (195–210 vs 245–255 t/s, isolated by reverting only this change). Kept in history so nobody retries it | Experiment 2026-12-24 |
 | `b78e38343`, `a25f61a07` | STQ prompt products on **128×256 TMA tiles** (+31% prompt read @30k measured, bit-identical output) | Cherry-picked from PR #4002: https://github.com/jesdga95/basalt/pull/4002 |
 | `50239ec3e` | **KV pool budget capped to active slots** (was: backfills all spare VRAM) + **decode graphs reused across context growth** (fixed launch bound) | Adapted from upstream PR #3754 (merged) and #4160 (open) |
 
@@ -201,7 +202,11 @@ Needs Linux (driver checkpoint API) and free RAM ≥ the GPU state (~12.4 GiB he
 Note on mapping the head too: `output.weight` mapped to RAM was measured and
 rejected — +721 MiB VRAM but decode 255 → ~57 t/s, because the head streams
 721 MiB over PCIe once per verify step (~74 ms/step). Only `token_embd` and the
-DFlash selectors are mapped; sleep/wake is the way to free the card.
+DFlash selectors are mapped; sleep/wake is the way to free the card. The same was
+measured for the RoPE tables (mapped, then reverted): under 1 MiB total and −22%
+decode. At the current 200k context (pool 0.95 GiB / 273,346 positions), Tela fits
+without parking until roughly 90–115k tokens of session growth (3.7 KiB/token +
+~300 MiB retained graphs); beyond that, park.
 
 ## 5. audio.cpp: Ming voice cloning (sentence-by-sentence)
 
@@ -240,6 +245,7 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
 |---|---:|---:|
 | Glimmer fork @300k, spec 16, vision dynamic (fresh load) | 13,026 MiB | 2,877 MiB |
 | Glimmer asleep via `POST /sleep` (checkpointed to RAM, KV preserved) | 34 MiB | 15,869 MiB |
+| Glimmer fork @200k, spec 16, vision dynamic (fresh load; current live config) | 12,927 MiB | 2,975 MiB |
 | …after a 30k-token session | 13,398 MiB | 2,505 MiB |
 | + Tela locked Ref2VA @2260mb (peak) | 15,545 MiB | 358 MiB |
 | Ming clone alone beside Glimmer | peak ~2.2 GiB delta | fits; queue vs Tela |

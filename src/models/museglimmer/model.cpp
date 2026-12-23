@@ -347,39 +347,18 @@ model::Result MuseGlimmerModel::plan(const model::LoadRequest& req, core::LoadPl
     load_dev_ = device_;
     if (req.draft && g.draft.layers > 0 && !load_drafter(reads, file, err)) return fail(err);
     // the window layers' rotary tables for the longest context the model takes (a global layer rotates nothing), on
-    // every card. Single-card: a position's row is read once per token (a gather, like token_embd), so map the
-    // tables into pinned host RAM and keep the bytes off the card; device copies remain for split loads and as
-    // the fallback when the host allocation fails.
+    // every card
     {
         std::vector<float> lo(rope_lo_floats(g.hd)), hi(rope_hi_floats(g.hd, want));
         rope_tables(g.hd, g.hd / 2, g.rope_base, want, lo.data(), hi.data());
         rope_swa_.clear();
         for (int c = 0; c < cut_.cards(); ++c) {
             load_dev_ = device_of(c);
-            float* dl = nullptr;
-            float* dh = nullptr;
-            void* hlo = nullptr;
-            void* hhi = nullptr;
-            if (!cut_.split() &&
-                cudaHostAlloc(&hlo, lo.size() * 4, cudaHostAllocMapped) == cudaSuccess &&
-                cudaHostAlloc(&hhi, hi.size() * 4, cudaHostAllocMapped) == cudaSuccess &&
-                cudaHostGetDevicePointer((void**) &dl, hlo, 0) == cudaSuccess &&
-                cudaHostGetDevicePointer((void**) &dh, hhi, 0) == cudaSuccess) {
-                std::memcpy(hlo, lo.data(), lo.size() * 4);
-                std::memcpy(hhi, hi.data(), hi.size() * 4);
-                dev_.push_back({-1, hlo});
-                dev_.push_back({-1, hhi});
-                basalt::log::info("basalt museglimmer", "rope tables: %llu MiB in mapped RAM",
-                                  (unsigned long long) (((lo.size() + hi.size()) * 4) >> 20));
-            } else {
-                if (hlo) cudaFreeHost(hlo);
-                if (hhi) cudaFreeHost(hhi);
-                dl = (float*) device_buf(lo.size() * 4);
-                dh = (float*) device_buf(hi.size() * 4);
-                if (!dl || !dh || core::device_copy(dl, lo.data(), lo.size() * 4, cudaMemcpyHostToDevice) != cudaSuccess ||
-                    core::device_copy(dh, hi.data(), hi.size() * 4, cudaMemcpyHostToDevice) != cudaSuccess)
-                    return fail("out of device memory for the rotary tables");
-            }
+            float* dl = (float*) device_buf(lo.size() * 4);
+            float* dh = (float*) device_buf(hi.size() * 4);
+            if (!dl || !dh || core::device_copy(dl, lo.data(), lo.size() * 4, cudaMemcpyHostToDevice) != cudaSuccess ||
+                core::device_copy(dh, hi.data(), hi.size() * 4, cudaMemcpyHostToDevice) != cudaSuccess)
+                return fail("out of device memory for the rotary tables");
             rope_swa_.push_back({dl, dh});
         }
     }
@@ -632,7 +611,7 @@ void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
         c.weights += core::cuda_malloc_bytes(t.bytes);
     }
     if (req.draft) c.weights += drafter_card_bytes(pack);
-    p.host.pinned += (uint64_t) (rope_lo_floats(g.hd) + rope_hi_floats(g.hd, want)) * 4;   // rope tables in mapped host RAM (single-card plan only)
+    c.weights += core::cuda_malloc_bytes((uint64_t) rope_lo_floats(g.hd) * 4) + core::cuda_malloc_bytes((uint64_t) rope_hi_floats(g.hd, want) * 4);
     const program::VramReserve reserve =
         program::resolve_vram_reserve(req.vram_reserve_given, req.vram_reserve_mib, models::kMuseglimmerReserve.mib, 0);
     const bool drafter = req.draft && g.draft.layers > 0;
