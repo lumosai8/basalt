@@ -9,11 +9,11 @@ namespace basalt::models::museglimmer {
 
 void* Session::alloc(size_t bytes, bool& ok) { return core::device_take(bufs_, bytes, ok); }
 
-// The global layers' launch bound: a power of two at least the keys of the call's last position.
-int64_t Session::full_keys_of(int64_t last) {
-    int64_t k = 1024;
-    while (k < last + 1) k <<= 1;
-    return k;
+// The global layers' launch bound: fixed at the configured context (upstream #4160). chunk_bound is already 64 at
+// 1,024 keys, so every bucket launches identically; a fixed bound keeps one decode graph per (rows, head, tree)
+// shape instead of recording a new graph at every power-of-two length the context grows through.
+int64_t Session::full_keys_of(int64_t) {
+    return m_.context();
 }
 
 // A call's tokens and positions to the card (pos0.., or every row's own in `positions`); returns the global layers'

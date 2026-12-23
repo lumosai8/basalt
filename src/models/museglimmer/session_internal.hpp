@@ -212,7 +212,7 @@ private:
     }
     // session_forward.cpp
     void* alloc(size_t bytes, bool& ok);
-    static int64_t full_keys_of(int64_t last);
+    int64_t full_keys_of(int64_t last);
     int64_t stage(const int32_t* tokens, int rows, int64_t pos0, const int32_t* positions);
     /// `tree`: the rows' key tables staged in tree_h_ (a tree window's rows; positions then each row's own)
     bool forward(const int32_t* tokens, int rows, int64_t pos0, int head, std::string& err, const int32_t* positions = nullptr,

@@ -505,9 +505,14 @@ model::Result MuseGlimmerModel::attach(const model::LoadRequest& req, std::vecto
         if (model::Result r = s->prepare(); !r.ok()) return r;
     std::vector<core::KvFloorCheck> floors;
     uint64_t all = 0;
+    const uint64_t active_slots = std::max<uint64_t>((uint64_t) sessions.size(), 1);
     for (int c = 0; c < cards; ++c) {
         const core::OnDevice on(device_of(c));
-        const uint64_t budget = pool_room(c);
+        // Cap the pool budget to what the active slots can back (upstream #3754): without the cap the pool
+        // backfills all spare VRAM at load and then grows further as conversations and graphs accumulate.
+        const uint64_t per_slot = one_conv(c);
+        const uint64_t max_need = per_slot > 0 && active_slots > UINT64_MAX / per_slot ? UINT64_MAX : active_slots * per_slot;
+        const uint64_t budget = std::min(pool_room(c), max_need);
         const core::KvFloorPlan one{1, ctx_, [&, c](int64_t p) { return floor_shapes_[(size_t) c].plan.conv(p) + kSessionGraphs; }};
         if (std::string e = core::kv_pool_context_refusal(cards > 1 ? floor_shapes_[(size_t) c].label : "", one, budget); !e.empty())
             return {model::Status::Error, e};
