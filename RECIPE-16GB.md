@@ -113,7 +113,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/basalt-glimmer
 Environment=PATH=%h/basalt-glimmer/.venv/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192
+ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192 --idle-sleep 2
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=180
@@ -198,6 +198,11 @@ Call `/sleep` between turns (a generating engine answers 409 "busy"). Use the
 empty-body form around Tela: it holds the model asleep until `/wake`. (The
 `{"model": NAME}` form auto-wakes on the next request — don't use that mid-render.)
 Needs Linux (driver checkpoint API) and free RAM ≥ the GPU state (~12.4 GiB here).
+The live unit automates this with `--idle-sleep 2`: the engine parks itself ~2 s
+after the last request (checkpoint measured 3.2 s) and the next request wakes it
+(~2 s), so the card is empty seconds after you stop chatting and Tela can launch
+immediately at any context length. Don't chat during a render — the wake would
+fail against Tela's VRAM and that request errors (the engine stays asleep).
 
 Note on mapping the head too: `output.weight` mapped to RAM was measured and
 rejected — +721 MiB VRAM but decode 255 → ~57 t/s, because the head streams
