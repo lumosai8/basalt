@@ -156,6 +156,7 @@ MuseGlimmerModel::~MuseGlimmerModel() {
     for (cudaStream_t s : clear_streams_)
         if (s) cudaStreamDestroy(s);
     for (const auto& [d, p] : dev_) {
+        if (d == -1) { cudaFreeHost(p); continue; }   // mapped host buffer (see mat()/bf16_as_stored)
         const core::OnDevice on(d);
         cudaFree(p);
     }
@@ -227,7 +228,22 @@ bool MuseGlimmerModel::mat(const std::string& name, int64_t rows, int64_t K, cor
         err = name + ".weight" + (t ? " is not NVFP4_PLANES [" + std::to_string(rows) + "][" + std::to_string(K) + "]" : " is missing");
         return false;
     }
-    void* p = device_buf(t->bytes);
+    // Single-card Glimmer: only one embedding row is read per token. Map this table
+    // into the device address space (page-locked host RAM) and leave the full decoder on the card.
+    void* p = nullptr;
+    uint8_t* host = nullptr;
+    if (!cut_.split() && name == "token_embd") {
+        if (cudaHostAlloc((void**) &host, t->bytes, cudaHostAllocMapped) == cudaSuccess &&
+            cudaHostGetDevicePointer(&p, host, 0) == cudaSuccess) {
+            dev_.push_back({-1, host});
+            basalt::log::info("basalt museglimmer", "%s: %llu MiB in mapped RAM", name.c_str(), (unsigned long long) (t->bytes >> 20));
+        } else {
+            if (host) cudaFreeHost(host);
+            host = nullptr;
+            p = nullptr;
+        }
+    }
+    if (!p) p = device_buf(t->bytes);
     if (!p) {
         err = "out of device memory loading " + name;
         return false;
@@ -236,13 +252,14 @@ bool MuseGlimmerModel::mat(const std::string& name, int64_t rows, int64_t K, cor
     it.file = file;
     it.off = t->offset;
     it.bytes = t->bytes;
-    it.dev = p;
+    if (host) it.host = host;
+    else it.dev = p;
     it.device = load_dev_;
     reads.add(it);
     m.w = static_cast<uint8_t*>(p);
     m.rows = rows;
     m.K = K;
-    weight_bytes_ += t->bytes;
+    if (!host) weight_bytes_ += t->bytes;
     m.scale = small_f32(name + ".scale", reads, file, err);
     return m.scale != nullptr;
 }
@@ -576,6 +593,7 @@ void plan_memory(const model::MemoryAsk& ask, model::MemoryPlan& p) {
     c.total = ask.cards[0].total;
     for (const auto& [name, t] : pack.tensors) {
         if (name.starts_with("dflash.") || name.starts_with("v.")) continue;   // drafter below; vision staged in RAM
+        if (name == "token_embd.weight") { p.host.pinned += t.bytes; continue; }   // mapped host RAM (single-card plan only)
         if (t.type == kTypeBF16) {   // a norm: its fp32 factors
             c.weights += core::cuda_malloc_bytes(t.bytes * 2);
             continue;

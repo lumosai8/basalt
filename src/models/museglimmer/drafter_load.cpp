@@ -8,6 +8,7 @@
 #include "basalt/log.hpp"
 #include "basalt/platform/file.hpp"
 
+#include <cuda_runtime.h>
 #include <cstring>
 
 namespace basalt::models::museglimmer {
@@ -47,7 +48,22 @@ const uint16_t* MuseGlimmerModel::bf16_as_stored(const std::string& name, int64_
         err = name + (t ? " is not BF16 [" + std::to_string(rows) + "][" + std::to_string(cols) + "]" : " is missing");
         return nullptr;
     }
-    void* p = device_buf(t->bytes);
+    // The selector's two lookup tables are gather-only (one row per candidate token): map them into the device
+    // address space (page-locked host RAM) on a single card instead of spending VRAM on them.
+    void* p = nullptr;
+    uint8_t* host = nullptr;
+    if (!cut_.split() && (name == "dflash.selector.pred" || name == "dflash.selector.succ")) {
+        if (cudaHostAlloc((void**) &host, t->bytes, cudaHostAllocMapped) == cudaSuccess &&
+            cudaHostGetDevicePointer(&p, host, 0) == cudaSuccess) {
+            dev_.push_back({-1, host});
+            basalt::log::info("basalt museglimmer", "DFlash selector: %llu MiB in mapped RAM", (unsigned long long) (t->bytes >> 20));
+        } else {
+            if (host) cudaFreeHost(host);
+            host = nullptr;
+            p = nullptr;
+        }
+    }
+    if (!p) p = device_buf(t->bytes);
     if (!p) {
         err = "out of device memory loading " + name;
         return nullptr;
@@ -56,10 +72,11 @@ const uint16_t* MuseGlimmerModel::bf16_as_stored(const std::string& name, int64_
     it.file = file;
     it.off = t->offset;
     it.bytes = t->bytes;
-    it.dev = p;
+    if (host) it.host = host;
+    else it.dev = p;
     it.device = device_;
     reads.add(it);
-    weight_bytes_ += t->bytes;
+    if (!host) weight_bytes_ += t->bytes;
     return static_cast<const uint16_t*>(p);
 }
 
