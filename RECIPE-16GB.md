@@ -177,6 +177,32 @@ overall_soundscape: Quiet room tone.
 non_diegetic_music: None.
 ```
 
+### Freeing the whole card without losing Glimmer: sleep/wake
+
+When a long session has grown the KV cache so far that Tela's 2,260 MiB floor no
+longer fits (see §6), don't restart — park the engine. Basalt's server sleep uses
+the CUDA driver's process checkpoint: the engine's GPU state (weights, graphs, KV
+cache) moves to host RAM address-identical and the VRAM is released; wake restores
+it in ~1 s with conversations intact. Verified on this fork: asleep = 34 MiB used
+/ 15,869 MiB free, and a 4,159-token prompt resent after wake was served
+4,157/4,159 tokens from cache (ttft 0.2 s vs 1.2 s cold) — no re-prefill.
+
+```bash
+curl -s -X POST http://127.0.0.1:8012/sleep -H 'Content-Type: application/json' -d '{}'  # idle only; {"status":"asleep"}
+# ... Tela render with the full card free (2260mb or auto both work) ...
+curl -s -X POST http://127.0.0.1:8012/wake -H 'Content-Type: application/json' -d '{}'    # {"status":"awake"}
+```
+
+Call `/sleep` between turns (a generating engine answers 409 "busy"). Use the
+empty-body form around Tela: it holds the model asleep until `/wake`. (The
+`{"model": NAME}` form auto-wakes on the next request — don't use that mid-render.)
+Needs Linux (driver checkpoint API) and free RAM ≥ the GPU state (~12.4 GiB here).
+
+Note on mapping the head too: `output.weight` mapped to RAM was measured and
+rejected — +721 MiB VRAM but decode 255 → ~57 t/s, because the head streams
+721 MiB over PCIe once per verify step (~74 ms/step). Only `token_embd` and the
+DFlash selectors are mapped; sleep/wake is the way to free the card.
+
 ## 5. audio.cpp: Ming voice cloning (sentence-by-sentence)
 
 Ming clone truncates long outputs (tail cut at ~23 words): generate
@@ -213,6 +239,7 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
 | Resident | Used | Free |
 |---|---:|---:|
 | Glimmer fork @300k, spec 16, vision dynamic (fresh load) | 13,026 MiB | 2,877 MiB |
+| Glimmer asleep via `POST /sleep` (checkpointed to RAM, KV preserved) | 34 MiB | 15,869 MiB |
 | …after a 30k-token session | 13,398 MiB | 2,505 MiB |
 | + Tela locked Ref2VA @2260mb (peak) | 15,545 MiB | 358 MiB |
 | Ming clone alone beside Glimmer | peak ~2.2 GiB delta | fits; queue vs Tela |

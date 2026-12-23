@@ -228,8 +228,12 @@ bool MuseGlimmerModel::mat(const std::string& name, int64_t rows, int64_t K, cor
         err = name + ".weight" + (t ? " is not NVFP4_PLANES [" + std::to_string(rows) + "][" + std::to_string(K) + "]" : " is missing");
         return false;
     }
-    // Single-card Glimmer: only one embedding row is read per token. Map this table
+    // Single-card Glimmer: only embedding rows are read per token. Map this table
     // into the device address space (page-locked host RAM) and leave the full decoder on the card.
+    // The head (output) is deliberately NOT mapped: it is streamed whole once per verify
+    // step, and measured over PCIe it cost ~74 ms/step (decode 255 -> ~57 t/s for +721 MiB);
+    // the server's sleep/wake (driver checkpoint) frees the whole card for other jobs at
+    // no speed cost and with the KV cache preserved, so the head stays on the card.
     void* p = nullptr;
     uint8_t* host = nullptr;
     if (!cut_.split() && name == "token_embd") {
