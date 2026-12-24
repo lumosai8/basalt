@@ -113,7 +113,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/basalt-glimmer
 Environment=PATH=%h/basalt-glimmer/.venv/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192 --idle-sleep 2
+ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=180
@@ -198,20 +198,23 @@ Call `/sleep` between turns (a generating engine answers 409 "busy"). Use the
 empty-body form around Tela: it holds the model asleep until `/wake`. (The
 `{"model": NAME}` form auto-wakes on the next request — don't use that mid-render.)
 Needs Linux (driver checkpoint API) and free RAM ≥ the GPU state (~12.4 GiB here).
-The live unit automates this with `--idle-sleep 2`: the engine parks itself ~2 s
-after the last request (checkpoint measured 3.2 s) and the next request wakes it
-(~2 s), so the card is empty seconds after you stop chatting and Tela can launch
-immediately at any context length. Don't chat during a render — the wake would
-fail against Tela's VRAM and that request errors (the engine stays asleep).
+**Workaround, not the default:** the live unit sets no idle-sleep — Glimmer stays
+resident and Tela runs beside it capped at `--vram-budget 2260mb` (at 260k the fit
+holds at any session length, §6). Reach for sleep only when you want the empty
+card — e.g. context raised past the fit ceiling, or Tela `auto` for the ~120 s
+full-speed render instead of ~130 s capped. `--idle-sleep 2` on the unit automates
+the same parking ~2 s after the last request (checkpoint measured 3.2 s, wake ~2 s
+on the next request); manual `POST /sleep` above is the deliberate version. Don't
+chat during an `auto` render — the wake would fail against Tela's VRAM and that
+request errors (the engine stays asleep).
 
 Note on mapping the head too: `output.weight` mapped to RAM was measured and
 rejected — +721 MiB VRAM but decode 255 → ~57 t/s, because the head streams
 721 MiB over PCIe once per verify step (~74 ms/step). Only `token_embd` and the
-DFlash selectors are mapped; sleep/wake is the way to free the card. The same was
-measured for the RoPE tables (mapped, then reverted): under 1 MiB total and −22%
-decode. At the current 200k context (pool 0.95 GiB / 273,346 positions), Tela fits
-without parking until roughly 90–115k tokens of session growth (3.7 KiB/token +
-~300 MiB retained graphs); beyond that, park.
+DFlash selectors are mapped; sleep/wake above is a workaround, not the default.
+The same was measured for the RoPE tables (mapped, then reverted): under 1 MiB
+total and −22% decode. At the current 260k context, Tela @2260mb fits beside the
+awake model at full session length (measured 2,336 MiB free at 253k tokens).
 
 ## 5. audio.cpp: Ming voice cloning (sentence-by-sentence)
 
