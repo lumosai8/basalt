@@ -16,7 +16,8 @@ Branch `release/coexist-16gb` (base `b2ffc61c`), 4 commits:
 | `b78e38343`, `a25f61a07` | STQ prompt products on **128×256 TMA tiles** (+31% prompt read @30k measured, bit-identical output) | Cherry-picked from PR #4002: https://github.com/jesdga95/basalt/pull/4002 |
 | `50239ec3e` | **KV pool budget capped to active slots** (was: backfills all spare VRAM) + **decode graphs reused across context growth** (fixed launch bound) | Adapted from upstream PR #3754 (merged) and #4160 (open) |
 
-Result at 300k ctx, `--spec 16`, `--vision dynamic`, `--kv nvfp4`:
+Result with the 3.00 pack at 300k ctx, `--spec 16`, `--vision dynamic`, `--kv nvfp4`
+(the §1 hybrid pack improves free VRAM by a further ~540 MiB; see §6):
 11.3 GiB weights on card (+0.9 GiB RAM), ~2.88 GiB free VRAM at load,
 ~2.5 GiB free after a 30k-token session — enough for Tela's minimum budget.
 
@@ -26,12 +27,16 @@ Result at 300k ctx, `--spec 16`, `--vision dynamic`, `--kv nvfp4`:
 
 | File | Source | Size |
 |---|---|---:|
-| `Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt` | https://huggingface.co/florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt (verify with the sibling `.sha256`) | 14,878,690,804 B |
+| `Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid.basalt` | https://huggingface.co/LoSboccacc/Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid-Basalt (community RCO-guided stitch of florian's 3.00 + 2.50 packs; verified by SHA-256: 163 STQ tensors bit-identical to the 3.00 pack, 97 to the 2.50 pack, 0 unknown) | 14,320,380,203 B |
 
 ```bash
-huggingface-cli download florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt \
-  Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt
+huggingface-cli download LoSboccacc/Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid-Basalt \
+  Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid.basalt
 ```
+
+The unmodified florian `STQ-3.00bpw-Attn3.50.basalt` (14,878,690,804 B, sibling `.sha256` available) from
+https://huggingface.co/florian862-art/Muse-Glimmer-1.5-30B-STQ-Basalt also works with every command below —
+it just leaves ~540 MiB less VRAM (Tela then fits unparked only to ~63–88k tokens at 300k; see §6).
 
 ### Tela — MiniMax H3 (https://github.com/sfumato-ai/tela)
 
@@ -96,8 +101,8 @@ cmake --build build --target basalt -j
 Direct:
 
 ```bash
-./bin/basalt serve /path/to/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt \
-  --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic \
+./bin/basalt serve /path/to/Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid.basalt \
+  --gpu 0 --kv nvfp4 --max-context 260000 --spec 16 --vision dynamic \
   --port 8012 --vram-reserve-mib 128
 ```
 
@@ -105,7 +110,7 @@ As a user service (`~/.config/systemd/user/basalt-glimmer.service`, adjust paths
 
 ```ini
 [Unit]
-Description=Muse Glimmer 1.5 30B STQ-3.00bpw (fork: mapped embedding/selector, capped pool) - 1 slot x 300k ctx, NVFP4 KV, DFlash2 (port 8012)
+Description=Muse Glimmer 1.5 30B STQ-2.91bpw-RCO-Hybrid (fork: mapped embedding/selector, capped pool) - 1 slot x 260k ctx, NVFP4 KV, DFlash2 (port 8012)
 After=network-online.target
 Wants=network-online.target
 
@@ -113,7 +118,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/basalt-glimmer
 Environment=PATH=%h/basalt-glimmer/.venv/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-3.00bpw-Attn3.50.basalt --gpu 0 --kv nvfp4 --max-context 300000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192
+ExecStart=/usr/bin/env -u LD_LIBRARY_PATH %h/basalt-glimmer/bin/basalt serve %h/models/Muse-Glimmer-1.5-30B-STQ-2.91bpw-RCO-Hybrid.basalt --gpu 0 --kv nvfp4 --max-context 260000 --spec 16 --vision dynamic --port 8012 --vram-reserve-mib 128 --conversation-cache-mib 16384 --conversation-cache-slots 8 --conversation-cache-min-tokens 8192
 Restart=on-failure
 RestartSec=15
 TimeoutStopSec=180
@@ -125,7 +130,7 @@ WantedBy=default.target
 ```bash
 systemctl --user daemon-reload
 systemctl --user start basalt-glimmer.service
-curl http://127.0.0.1:8012/health   # expect {"status":"ok","max_context":300000,"images":true,...}
+curl http://127.0.0.1:8012/health   # expect {"status":"ok","max_context":260000,"images":true,...}
 ```
 
 Expected footprint: ~11.3 GiB weights on card + 0.9 GiB in RAM (mapped tables),
@@ -274,7 +279,7 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
         "reasoning": { "supported": true, "toggle": true,
                        "effort": ["low", "medium", "high", "xhigh", "max"] }
       },
-      "limit": { "context": 300000, "output": 32768 },
+      "limit": { "context": 260000, "output": 32768 },
       "compatibility": { "maxTokensField": "max_tokens" },
       "settings": { "baseURL": "http://127.0.0.1:8012/v1" }
     }
