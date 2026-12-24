@@ -250,7 +250,7 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
 |---|---:|---:|
 | Glimmer fork @300k, spec 16, vision dynamic (fresh load) | 13,026 MiB | 2,877 MiB |
 | Glimmer asleep via `POST /sleep` (checkpointed to RAM, KV preserved) | 34 MiB | 15,869 MiB |
-| Glimmer fork + STQ-2.91 RCO-Hybrid pack @210k, spec 16, vision dynamic (fresh load; current live config) | 12,389 MiB | 3,514 MiB |
+| Glimmer fork + STQ-2.91 RCO-Hybrid pack @260k, spec 16, vision dynamic (fresh load; current live config) | 12,437 MiB | 3,466 MiB |
 | …after a 30k-token session | 13,398 MiB | 2,505 MiB |
 | + Tela locked Ref2VA @2260mb (peak) | 15,545 MiB | 358 MiB |
 | Ming clone alone beside Glimmer | peak ~2.2 GiB delta | fits; queue vs Tela |
@@ -292,9 +292,10 @@ Queue: Glimmer (always on) → Tela render XOR Ming clone.
   163 tensors bit-identical to the 3.00 pack, 97 to the 2.50 pack, 0 unknown; gguf and
   tokenizer sections identical; all section digests valid. Quality suite smoke (21 convs
   vs BF16): KLD 0.0803, top-1 91.53%, PPL ratio 1.0916 vs the 3.00 pack's 0.0633 /
-  92.53% / 1.0708 on the same slice. At 210k full, free VRAM ≈2,533 MiB, so Tela @2260mb
-  fits beside the awake model at any session length up to the cap (derived ceiling
-  ≈260k tokens at safe margin; 300k falls ~50 MiB short of the 2260 floor).
+  92.53% / 1.0708 on the same slice. Measured at 260k config: filled to 253k tokens,
+  free VRAM 2,336 MiB with the model awake and Tela @2260mb probe passes preflight
+  (full 260k projects ≈2,311 MiB — slim ~50 MiB over the budget floor; drop to 250k
+  for cushion, or 300k falls ~50 MiB short of the floor).
 - **Multiple OpenCode windows:** the GPU pool stays one slot (windows queue, VRAM
   unchanged), but `--conversation-cache-mib 16384 --conversation-cache-slots 8
   --conversation-cache-min-tokens 8192` parks inactive windows' KV page-locked in RAM
